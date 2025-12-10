@@ -46,7 +46,9 @@ def setup_instruments() -> Tuple[pyvisa.Resource, pyvisa.Resource]:
 
         # Configure DMM for DC Voltage Measurement
         # CONFigure:VOLTage:DC sets the function to DCV and selects auto-range
+        dmm.write ("CMDSET AGILENT")
         dmm.write('CONFigure:VOLTage:DC')
+        dmm.write ("TRIG:SOURCE BUS")
         
         print("DMM configured for DC Voltage measurement.")
 
@@ -94,8 +96,13 @@ def run_sweep(psu: pyvisa.Resource, dmm: pyvisa.Resource) -> List[Tuple[float, f
         psu_measure_own_vt = float(psu.read("MEAS:VOLT? CH1"))
 
         # 3. Read Voltage from Rigol DM3058E
-        dmm.write('MEASure:VOLTage:DC?')
-        measured_voltage_str = dmm.read()
+        # dmm.write('MEASure:VOLTage:DC?')
+        # measured_voltage_str = dmm.read()
+        # measured_voltage = float(measured_voltage_str)
+        # use these low-level routines to try and get cleaner measurements.
+        dmm.write ("INIT")
+        dmm.write ("*TRIG")
+        measured_voltage_str = dmm.query ("FETCH?")
         measured_voltage = float(measured_voltage_str)
 
         # 4. Record result
