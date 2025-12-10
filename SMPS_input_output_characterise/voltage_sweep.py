@@ -2,12 +2,6 @@ import pyvisa
 import time
 from typing import List, Tuple
 
-# --- 1. CONFIGURATION CONSTANTS ---
-# Define the instrument addresses. You MUST replace these placeholders
-# with the actual resource strings listed by your ResourceManager (rm.list_resources()).
-
-# Example format for USB: 'USB0::0xAAAA::0xBBBB::SERIAL_NUM::INSTR'
-# Example format for TCP/IP: 'TCPIP0::192.168.1.100::inst0::INSTR'
 SIGLENT_ADDRESS = 'USB0::1155::30016::SPD3XIDC5R0737::0::INSTR'
 RIGOL_ADDRESS = 'USB0::6833::2500::DM3R191400529::0::INSTR'    # Replace with your Rigol address
 
@@ -15,7 +9,8 @@ RIGOL_ADDRESS = 'USB0::6833::2500::DM3R191400529::0::INSTR'    # Replace with yo
 START_VOLTAGE = 0.5  # Volts (V) - Low voltage limit
 STOP_VOLTAGE = 5.0   # Volts (V) - High voltage limit
 STEP_VOLTAGE = 0.1   # Volts (V) - Voltage increment/decrement size
-SETTLE_TIME = 0.5    # Seconds (s) - Time to wait for the SMPS to stabilize
+# SETTLE_TIME = 0.5    # Seconds (s) - Time to wait for the SMPS to stabilize
+DELAY_BROTHERS = 0.1 # Siglent is finnicky about needing a little delay after each write
 
 # --- 2. CORE FUNCTIONS ---
 
@@ -33,6 +28,8 @@ def setup_instruments() -> Tuple[pyvisa.Resource, pyvisa.Resource]:
 
         # Open connections to the Power Supply (PSU) and Digital Multimeter (DMM)
         psu = rm.open_resource(SIGLENT_ADDRESS)
+        psu.write_termination='\n'
+        psu.read_termination='\n'
         dmm = rm.open_resource(RIGOL_ADDRESS)
 
         # # These two commands take their own sweet time.
@@ -40,18 +37,22 @@ def setup_instruments() -> Tuple[pyvisa.Resource, pyvisa.Resource]:
         # dmm.write('*RST; *CLS')
 
         # Read Identification strings for verification
-        id2 = dmm.query('*IDN?')
-        id1 = psu.query('INSTRUment?\n')  # this fails for some reason.
-        print(f"\nConnected PSU: {psu.query('*IDN?')}")
-        print(f"Connected DMM: {dmm.query('*IDN?')}")
+        id_dmm = dmm.query('*IDN?')
+        psu.write('*IDN?\n')
+        time.sleep (DELAY_BROTHERS)
+        id_psu = psu.read()
+        print(f"\nConnected PSU: {id_psu.strip()}")
+        print(f"Connected DMM: {id_dmm}")
 
         # Configure DMM for DC Voltage Measurement
         # CONFigure:VOLTage:DC sets the function to DCV and selects auto-range
         dmm.write('CONFigure:VOLTage:DC')
+        
         print("DMM configured for DC Voltage measurement.")
 
         # Configure PSU: Set channel 1 to output off initially
-        psu.write('OUTPut CH1,OFF')
+        psu.write('OUTP CH1,OFF')
+        time.sleep (DELAY_BROTHERS)
         print("PSU Channel 1 set to OFF.")
 
         # Return the connections
@@ -68,41 +69,38 @@ def setup_instruments() -> Tuple[pyvisa.Resource, pyvisa.Resource]:
 
 
 def run_sweep(psu: pyvisa.Resource, dmm: pyvisa.Resource) -> List[Tuple[float, float, str]]:
-    """
-    Performs the full voltage sweep (up and down) and measurement sequence.
 
-    Args:
-        psu: The PyVISA resource object for the Power Supply.
-        dmm: The PyVISA resource object for the Multimeter.
-
-    Returns:
-        A list of tuples: [(set_voltage, measured_voltage, direction), ...]
-    """
     results = []
     sweep_start_time = time.time()
     
     # Enable PSU Output globally
-    psu.write('OUTPut ON')
+    psu.write('OUTP CH1,ON')
+    time.sleep (DELAY_BROTHERS)
     print("\n--- Starting Sweep ---")
     print("PSU Output ON. Sweeping...")
 
     def measure_point(set_v: float, direction: str):
         """Helper to set voltage, wait, read measurement, and record."""
         # 1. Set Voltage on Siglent Channel 1
-        # Siglent command: VOLTage CH1,<value>
-        psu.write(f'VOLTage CH1,{set_v:.3f}')
+        psu.write(f'CH1:VOLT {set_v:.3f}')
 
         # 2. Wait for system settlement
-        time.sleep(SETTLE_TIME)
+        time.sleep(DELAY_BROTHERS)
+        time.sleep (1)
+
+        # 2.5 PSU measures its own output, not mV accurate to set_v
+        psu.write("MEAS:VOLT? CH1")
+        time.sleep (DELAY_BROTHERS)
+        psu_measure_own_vt = float(psu.read("MEAS:VOLT? CH1"))
 
         # 3. Read Voltage from Rigol DM3058E
-        # MEASure:VOLTage:DC? performs the measurement and returns the value
-        measured_voltage_str = dmm.query('MEASure:VOLTage:DC?')
+        dmm.write('MEASure:VOLTage:DC?')
+        measured_voltage_str = dmm.read()
         measured_voltage = float(measured_voltage_str)
 
         # 4. Record result
-        results.append((set_v, measured_voltage, direction))
-        print(f"Dir: {direction:<4} | Set: {set_v:.3f} V | Measured: {measured_voltage:.6f} V")
+        results.append((psu_measure_own_vt, measured_voltage, direction))
+        print(f"Dir: {direction:<4} | Set: {psu_measure_own_vt:.3f} V | Measured: {measured_voltage:.6f} V")
     
     
     # --- RISING SWEEP (Turn-On Test) ---
@@ -130,7 +128,9 @@ def run_sweep(psu: pyvisa.Resource, dmm: pyvisa.Resource) -> List[Tuple[float, f
 
     # Ensure PSU returns to a safe, low state
     psu.write('VOLTage CH1,0.0')
+    time.sleep (DELAY_BROTHERS)
     psu.write('OUTPut OFF')
+    time.sleep (DELAY_BROTHERS)
     print("\nPSU Output OFF and voltage set to 0.0V.")
 
     sweep_end_time = time.time()

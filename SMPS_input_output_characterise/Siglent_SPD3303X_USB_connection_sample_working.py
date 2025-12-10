@@ -14,15 +14,15 @@ def main():
     inst.write_termination='\n'
     inst.read_termination='\n'
     
-    time.sleep(0.04) #Wait
+    time.sleep(0.1) #Wait
     inst.write('OUTP CH1,ON')
     time.sleep(2) #Wait
 
     inst.write('OUTP CH1,OFF') #Turn off output
-    # time.sleep(2) #Wait
+    time.sleep(0.1) #Wait
 
     inst.write('*IDN?') #Write instrument and ask for identification string
-    time.sleep(1) #Wait
+    time.sleep(0.1) #Wait
 
     qStr = inst.read() #Read instrument response
     print (str(qStr)) #Print returned string
